@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import pino from 'pino';
 import sharp from 'sharp';
@@ -106,6 +107,7 @@ import {
   createTextSticker,
   fetchEmojiMix,
   mediaBufferToOggOpus,
+  mediaBufferToM4aAac,
   createAudioVisualSticker,
 } from './sticker.js';
 
@@ -3754,13 +3756,14 @@ export async function startBot(overridePhone = '') {
                 await reply('⚠️ Stiker audio (stiker bersuara) hanya didukung di chat pribadi & grup WhatsApp, tidak bisa dikirim langsung ke Channel/Status.');
                 continue;
               }
-              const modeArg = (args[0] || '').toLowerCase();
-              const isFull = modeArg === 'full';
+              const lowerArgs = args.map((a) => String(a || '').toLowerCase());
+              const useM4a = lowerArgs.includes('m4a');
+              const isFull = lowerArgs.includes('full');
               const isCrop = !isFull;
-              const labelText = (modeArg === 'full' || modeArg === 'crop'
-                ? args.slice(1).join(' ')
-                : argStr
-              ).trim();
+              const labelText = args
+                .filter((a) => !['full', 'crop', 'm4a'].includes(String(a || '').toLowerCase()))
+                .join(' ')
+                .trim();
 
               const ctx =
                 rawM?.extendedTextMessage?.contextInfo ||
@@ -3768,10 +3771,17 @@ export async function startBot(overridePhone = '') {
                 rawM?.videoMessage?.contextInfo ||
                 rawM?.ptvMessage?.contextInfo ||
                 rawM?.audioMessage?.contextInfo ||
+                rawM?.documentMessage?.contextInfo ||
                 rawM?.stickerMessage?.contextInfo;
               const qRaw = ctx?.quotedMessage ? unwrapMessage(ctx.quotedMessage) : null;
               const qSticker = ctx?.quotedMessage ? extractStickerMessage(ctx.quotedMessage) : null;
               const selfSticker = extractStickerMessage(msg.message);
+              const qIsMediaDoc = Boolean(
+                qRaw?.documentMessage && /^(audio|video)\//i.test(qRaw.documentMessage.mimetype || '')
+              );
+              const selfIsMediaDoc = Boolean(
+                rawM?.documentMessage && /^(audio|video)\//i.test(rawM.documentMessage.mimetype || '')
+              );
               const quotedFakeMsg = ctx?.quotedMessage
                 ? {
                     key: { remoteJid: chatId, id: ctx.stanzaId, participant: ctx.participant },
@@ -3806,16 +3816,16 @@ export async function startBot(overridePhone = '') {
                 });
                 rawAudioSource = await safeDownloadMedia(sock, msg);
                 if (stkBuf) {
-                  webpBuf = addExifToWebp(stkBuf, packName, publisher);
+                  webpBuf = stkBuf;
                 }
-              } else if (selfSticker && (qRaw?.audioMessage || qRaw?.videoMessage || qRaw?.ptvMessage)) {
+              } else if (selfSticker && (qRaw?.audioMessage || qRaw?.videoMessage || qRaw?.ptvMessage || qIsMediaDoc)) {
                 const stkBuf = await safeDownloadMedia(sock, {
                   key: msg.key,
                   message: { stickerMessage: selfSticker },
                 });
                 rawAudioSource = await safeDownloadMedia(sock, quotedFakeMsg);
                 if (stkBuf) {
-                  webpBuf = addExifToWebp(stkBuf, packName, publisher);
+                  webpBuf = stkBuf;
                 }
               } else if (qRaw?.videoMessage || qRaw?.ptvMessage) {
                 // Kasus 4: reply video / video bulat dengan .saudio
@@ -3830,24 +3840,32 @@ export async function startBot(overridePhone = '') {
                   '⚠️ Foto tidak punya suara.\nUntuk menggabungkan foto + suara jadi stiker audio: *kirim foto* dengan caption *.saudio* sambil *reply audio / voice note / video*!'
                 );
                 continue;
-              } else if (qRaw?.audioMessage) {
-                // Kasus 6: reply audio/voice note langsung dengan .saudio
+              } else if (qRaw?.audioMessage || qIsMediaDoc) {
+                // Kasus 6: reply audio/voice note/dokumen audio langsung dengan .saudio
                 rawAudioSource = await safeDownloadMedia(sock, quotedFakeMsg);
                 if (rawAudioSource) {
-                  webpBuf = await createAudioVisualSticker({
-                    label: labelText || pushName || 'SOUND STICKER',
-                    packName,
-                    publisher,
-                  });
+                  if (qIsMediaDoc && /^video\//i.test(qRaw.documentMessage.mimetype || '')) {
+                    webpBuf = await videoToWebpSticker(rawAudioSource, packName, publisher, { crop: isCrop });
+                  } else {
+                    webpBuf = await createAudioVisualSticker({
+                      label: labelText || pushName || 'SOUND STICKER',
+                      packName,
+                      publisher,
+                    });
+                  }
                 }
-              } else if (rawM?.audioMessage) {
+              } else if (rawM?.audioMessage || selfIsMediaDoc) {
                 rawAudioSource = await safeDownloadMedia(sock, msg);
                 if (rawAudioSource) {
-                  webpBuf = await createAudioVisualSticker({
-                    label: labelText || pushName || 'SOUND STICKER',
-                    packName,
-                    publisher,
-                  });
+                  if (selfIsMediaDoc && /^video\//i.test(rawM.documentMessage.mimetype || '')) {
+                    webpBuf = await videoToWebpSticker(rawAudioSource, packName, publisher, { crop: isCrop });
+                  } else {
+                    webpBuf = await createAudioVisualSticker({
+                      label: labelText || pushName || 'SOUND STICKER',
+                      packName,
+                      publisher,
+                    });
+                  }
                 }
               }
 
@@ -3859,7 +3877,9 @@ export async function startBot(overridePhone = '') {
               }
 
               await reply('⏳ Sedang membuat stiker audio WhatsApp...');
-              const audioRes = await mediaBufferToOggOpus(rawAudioSource);
+              const audioRes = useM4a
+                ? await mediaBufferToM4aAac(rawAudioSource)
+                : await mediaBufferToOggOpus(rawAudioSource);
               if (!audioRes?.buffer?.length) {
                 await reply('❌ Tidak ditemukan trek suara pada media tersebut. Pastikan video/audio memiliki suara!');
                 continue;
@@ -3868,6 +3888,10 @@ export async function startBot(overridePhone = '') {
                 await reply('❌ Ukuran audio melebihi batas 1 MB WhatsApp. Gunakan video/audio yang lebih pendek (maks 10 detik).');
                 continue;
               }
+
+              // Wajib sisipkan sound-sha256 (SHA-256 base64 audio asli) ke EXIF WebP agar WhatsApp memverifikasi & memutar audio stiker!
+              const soundSha256 = crypto.createHash('sha256').update(audioRes.buffer).digest('base64');
+              webpBuf = addExifToWebp(webpBuf, packName, publisher, { soundSha256 });
 
               const isAnimated = webpBuf.includes(Buffer.from('ANIM'));
               const preMsgId = generateMessageIDV2(sock.user?.id);
@@ -3881,6 +3905,8 @@ export async function startBot(overridePhone = '') {
                   isAnimated,
                   width: 512,
                   height: 512,
+                  stickerSentTs: Date.now(),
+                  emojis: '✨',
                 },
                 { quoted: msg, messageId: preMsgId }
               );

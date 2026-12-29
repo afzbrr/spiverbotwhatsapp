@@ -39,16 +39,20 @@ export function getBotStickerMeta(sock) {
  * Menyisipkan chunk EXIF WhatsApp Sticker ke buffer WebP (mendukung statis & animasi VP8X).
  * sticker-pack-id dibuat unik per packName|publisher agar saat .wm diubah tidak memakai cache pack lama WhatsApp.
  */
-export function addExifToWebp(webpBuffer, packName, publisher = '') {
+export function addExifToWebp(webpBuffer, packName, publisher = '', { soundSha256 = '' } = {}) {
   const packId =
     'com.spiverbot.' +
     crypto.createHash('md5').update(`${packName}|${publisher}`).digest('hex').slice(0, 12);
-  const jsonPayload = JSON.stringify({
+  const metaObj = {
     'sticker-pack-id': packId,
     'sticker-pack-name': packName,
     'sticker-pack-publisher': publisher,
     emojis: ['✨'],
-  });
+  };
+  if (soundSha256) {
+    metaObj['sound-sha256'] = soundSha256;
+  }
+  const jsonPayload = JSON.stringify(metaObj);
 
   const jsonBuf = Buffer.from(jsonPayload, 'utf8');
   const exifHeader = Buffer.from([
@@ -766,22 +770,150 @@ export async function mediaBufferToOggOpus(mediaBuffer) {
         '-t',
         '10',
         '-vn',
+        '-af',
+        'aresample=48000:async=1:first_pts=0',
         '-c:a',
         'libopus',
         '-b:a',
-        '64k',
+        '32k',
+        '-vbr',
+        'on',
+        '-compression_level',
+        '10',
+        '-application',
+        'audio',
+        '-frame_duration',
+        '20',
         '-ar',
         '48000',
         '-ac',
         '1',
+        '-map_metadata',
+        '-1',
+        '-f',
+        'ogg',
         outPath,
       ],
       { timeout: 25000 }
     );
 
     const oggBuf = await fs.readFile(outPath);
-    if (!oggBuf.length) return null;
-    return { buffer: oggBuf, seconds };
+    if (
+      !oggBuf.length ||
+      oggBuf.toString('latin1', 0, 4) !== 'OggS' ||
+      !oggBuf.subarray(0, 512).includes(Buffer.from('OpusHead'))
+    ) {
+      return null;
+    }
+
+    try {
+      const { stdout: outProbe } = await execFileAsync(
+        'ffprobe',
+        ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', outPath],
+        { timeout: 8000 }
+      );
+      const outDur = parseFloat(JSON.parse(outProbe || '{}').format?.duration || '0');
+      if (Number.isFinite(outDur) && outDur > 0) {
+        seconds = Math.min(10, Math.max(1, Math.ceil(outDur)));
+      }
+    } catch {
+      // gunakan estimasi awal
+    }
+
+    return { buffer: oggBuf, seconds, mimetype: 'audio/ogg; codecs=opus' };
+  } catch {
+    return null;
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Konversi media video/audio menjadi audio MP4/M4A AAC mono 48kHz tanpa edit list (alternatif kompatibilitas)
+ */
+export async function mediaBufferToM4aAac(mediaBuffer) {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'spiver_saudio_m4a_'));
+  const inPath = path.join(tmpDir, 'input.media');
+  const outPath = path.join(tmpDir, 'output.m4a');
+
+  try {
+    await fs.writeFile(inPath, mediaBuffer);
+
+    let seconds = 5;
+    try {
+      const { stdout } = await execFileAsync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-select_streams',
+          'a:0',
+          '-show_entries',
+          'stream=codec_type:format=duration',
+          '-of',
+          'json',
+          inPath,
+        ],
+        { timeout: 10000 }
+      );
+      const info = JSON.parse(stdout || '{}');
+      if (!info.streams || info.streams.length === 0) return null;
+      const dur = parseFloat(info.format?.duration || '5');
+      if (Number.isFinite(dur) && dur > 0) {
+        seconds = Math.min(10, Math.max(1, Math.ceil(dur)));
+      }
+    } catch {
+      // lanjut coba encode
+    }
+
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        inPath,
+        '-t',
+        '10',
+        '-vn',
+        '-af',
+        'aresample=48000:async=1:first_pts=0',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '64k',
+        '-ar',
+        '48000',
+        '-ac',
+        '1',
+        '-movflags',
+        '+faststart',
+        '-use_editlist',
+        '0',
+        '-map_metadata',
+        '-1',
+        outPath,
+      ],
+      { timeout: 25000 }
+    );
+
+    const m4aBuf = await fs.readFile(outPath);
+    if (!m4aBuf.length || m4aBuf.toString('latin1', 4, 8) !== 'ftyp') return null;
+
+    try {
+      const { stdout: outProbe } = await execFileAsync(
+        'ffprobe',
+        ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', outPath],
+        { timeout: 8000 }
+      );
+      const outDur = parseFloat(JSON.parse(outProbe || '{}').format?.duration || '0');
+      if (Number.isFinite(outDur) && outDur > 0) {
+        seconds = Math.min(10, Math.max(1, Math.ceil(outDur)));
+      }
+    } catch {
+      // gunakan estimasi awal
+    }
+
+    return { buffer: m4aBuf, seconds, mimetype: 'audio/mp4' };
   } catch {
     return null;
   } finally {
