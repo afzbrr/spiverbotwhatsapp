@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="id" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SPIVER BOT — Web Pairing & Dashboard</title>
+    <meta name="description" content="Dashboard SPIVER BOT WhatsApp Grup Iseng dengan Pairing Code via Web, statistik database lokal, dan kontrol bot." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a href="/" class="brand">SPIVER BOT</a>
+      <nav class="nav-links">
+        <a href="#pairing">Pairing</a>
+        <a href="#statistik">Statistik</a>
+        <a href="#menu">Daftar Menu</a>
+        <a href="#deploy">Deploy</a>
+      </nav>
+      <div class="topbar-action">
+        <button id="btnRefresh" type="button" class="btn-secondary">Segarkan Data</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Pairing Code Section -->
+      <section id="pairing" class="panel pairing-panel">
+        <div class="panel-header">
+          <div>
+            <p class="kicker">Tautkan Perangkat Tanpa QR Code</p>
+            <h1>Pairing WhatsApp Bot</h1>
+            <p class="subtitle">Masukkan nomor WhatsApp yang akan dijadikan bot, lalu masukkan kode pairing 8 digit yang muncul di bawah ke aplikasi WhatsApp Anda.</p>
+          </div>
+          <div class="status-block">
+            <span class="status-label">Status Bot</span>
+            <span id="botStatusText" class="status-value">Offline</span>
+          </div>
+        </div>
+
+        <form id="pairingForm" class="pairing-form">
+          <div class="input-group">
+            <label for="phoneInput">Nomor WhatsApp Bot</label>
+            <div class="input-row">
+              <input
+                id="phoneInput"
+                type="tel"
+                placeholder="Contoh: 6285743794723 atau 085743794723"
+                autocomplete="tel"
+                required
+              />
+              <button id="btnRequestPairing" type="submit" class="btn-primary">
+                Minta Kode Pairing
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <!-- Kotak Besar Kode Pairing di bawah input -->
+        <div id="pairingResultBox" class="pairing-code-box">
+          <div class="code-caption">KODE PAIRING</div>
+          <div id="pairingCodeDisplay" class="pairing-code-digits">---- - ----</div>
+          <div id="pairingMeta" class="pairing-meta">Masukkan nomor WhatsApp di atas untuk menampilkan kode pairing 8 digit.</div>
+          <div class="pairing-steps">
+            <span>1. Buka WhatsApp di HP Anda</span>
+            <span aria-hidden="true">/</span>
+            <span>2. Ketuk Titik 3 &gt; Perangkat Tertaut</span>
+            <span aria-hidden="true">/</span>
+            <span>3. Tautkan dengan Nomor Telepon</span>
+            <span aria-hidden="true">/</span>
+            <span>4. Masukkan kode di atas</span>
+          </div>
+          <div class="pairing-actions">
+            <button id="btnCopyCode" type="button" class="btn-ghost" disabled>Salin Kode</button>
+            <button id="btnRefreshQr" type="button" class="btn-ghost">Muat Ulang QR</button>
+            <button id="btnResetSession" type="button" class="btn-danger-ghost">Reset Session</button>
+          </div>
+          <div id="qrFallbackWrap" class="qr-fallback-wrap">
+            <div class="qr-caption">ATAU SCAN QR CODE WHATSAPP LANGSUNG</div>
+            <img id="pairingQrImg" class="qr-img hidden" alt="QR Code WhatsApp SPIVER BOT" />
+            <p id="pairingQrHint" class="qr-hint">Klik "Muat Ulang QR" untuk menampilkan QR Code WhatsApp jika kode 8 digit terkena limit.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Statistik Bot & Database Lokal -->
+      <section id="statistik" class="panel">
+        <div class="section-head">
+          <h2>Ringkasan Bot &amp; Database</h2>
+          <span class="meta-inline" id="botIdentityInline">Nama Bot: - · Nomor: -</span>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-item">
+            <span class="stat-label">Nama Bot</span>
+            <strong id="statBotName" class="stat-val">SPIVER BOT</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Nomor Bot</span>
+            <strong id="statBotNumber" class="stat-val mono">-</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Total User</span>
+            <strong id="statTotalUser" class="stat-val mono">0</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Total Grup</span>
+            <strong id="statTotalGroup" class="stat-val mono">0</strong>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Total Coin Beredar</span>
+            <strong id="statTotalCoin" class="stat-val mono accent">0</strong>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <h3>Peringkat Coin Terbanyak</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Pengguna</th>
+                <th>Status</th>
+                <th class="num">Level</th>
+                <th class="num">Coin</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboardBody">
+              <tr>
+                <td colspan="4" class="empty-row">Belum ada data user tersimpan di database lokal.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Menu Preview -->
+      <section id="menu" class="panel">
+        <div class="section-head">
+          <h2>Daftar Menu SPIVER BOT</h2>
+          <span class="meta-inline">Menang game +50 coin · Pakai perintah +1 coin · Kalah +1 coin</span>
+        </div>
+
+        <div class="tabs" id="menuTabs">
+          <button type="button" class="tab active" data-menu="utama">Utama</button>
+          <button type="button" class="tab" data-menu="download">Download</button>
+          <button type="button" class="tab" data-menu="game">Game</button>
+          <button type="button" class="tab" data-menu="grup">Grup</button>
+          <button type="button" class="tab" data-menu="fun">Fun</button>
+          <button type="button" class="tab" data-menu="stiker">Stiker</button>
+          <button type="button" class="tab" data-menu="random">Random</button>
+          <button type="button" class="tab" data-menu="anonymous">Anonymous</button>
+          <button type="button" class="tab" data-menu="ai">AI</button>
+          <button type="button" class="tab" data-menu="owner">Owner</button>
+          <button type="button" class="tab" data-menu="buy">Buy</button>
+        </div>
+
+        <pre id="menuPreview" class="menu-pre"></pre>
+      </section>
+
+      <!-- Koneksi Server Railway & Link Deploy -->
+      <section id="deploy" class="panel">
+        <div class="section-head">
+          <h2>Koneksi Server &amp; Tautan Deploy</h2>
+          <span class="meta-inline">Gunakan saat dashboard ini di-host terpisah di Vercel</span>
+        </div>
+
+        <div class="backend-config">
+          <label for="apiBaseInput">URL Backend Bot Railway (kosongkan jika dibuka langsung dari Railway/localhost)</label>
+          <div class="input-row">
+            <input id="apiBaseInput" type="url" placeholder="https://spiver-bot.up.railway.app" />
+            <button id="btnSaveApiBase" type="button" class="btn-secondary">Simpan URL</button>
+          </div>
+        </div>
+
+        <div class="deploy-actions">
+          <button id="btnCopyGithub" type="button" class="btn-secondary">Copy Link GitHub</button>
+          <a href="https://railway.app/dashboard" target="_blank" rel="noopener noreferrer" class="btn-secondary link-btn">Buka Railway</a>
+          <a href="https://vercel.com/dashboard" target="_blank" rel="noopener noreferrer" class="btn-secondary link-btn">Buka Vercel</a>
+        </div>
+        <p id="actionFeedback" class="feedback-text"></p>
+      </section>
+    </main>
+
+    <script src="/script.js"></script>
+  </body>
+</html>

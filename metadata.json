@@ -1,0 +1,6 @@
+{
+  "name": "SPIVER BOT",
+  "description": "Bot WhatsApp Grup Iseng lengkap dengan Web Pairing Code, Database JSON Lokal, Game, Downloader, Stiker, dan Gemini AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
