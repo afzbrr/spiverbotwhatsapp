@@ -3557,12 +3557,114 @@ export async function startBot(overridePhone = '') {
                 finalAuthor = '';
               }
             }
-            const stickerBuf = await getQuotedOrSelfMedia(sock, msg, 'sticker');
-            if (stickerBuf) {
-              const updatedWebp = addExifToWebp(stickerBuf, finalPack, finalAuthor);
-              await sock.sendMessage(chatId, { sticker: updatedWebp }, { quoted: msg });
-              continue;
+
+            const ctx =
+              rawM?.extendedTextMessage?.contextInfo ||
+              rawM?.imageMessage?.contextInfo ||
+              rawM?.videoMessage?.contextInfo ||
+              rawM?.stickerMessage?.contextInfo;
+            const selfStk = extractStickerMessage(msg.message);
+            const quotedStk = ctx?.quotedMessage ? extractStickerMessage(ctx.quotedMessage) : null;
+            const targetStk = selfStk
+              ? {
+                  media: selfStk,
+                  stanzaId: msg.key?.id,
+                  msgObj: { key: msg.key, message: { stickerMessage: selfStk } },
+                }
+              : quotedStk
+              ? {
+                  media: quotedStk,
+                  stanzaId: ctx?.stanzaId,
+                  msgObj: {
+                    key: { remoteJid: chatId, id: ctx.stanzaId, participant: ctx.participant },
+                    message: { stickerMessage: quotedStk },
+                  },
+                }
+              : null;
+
+            if (targetStk) {
+              const diskCached = targetStk.stanzaId ? readCachedSaudio(targetStk.stanzaId) : null;
+              let stickerBuf = await safeDownloadMedia(sock, targetStk.msgObj);
+              if (!stickerBuf) stickerBuf = await getQuotedOrSelfMedia(sock, msg, 'sticker');
+              if (!stickerBuf && diskCached?.webpBuf) stickerBuf = diskCached.webpBuf;
+
+              if (stickerBuf) {
+                const cachedStkFull = targetStk.stanzaId
+                  ? extractStickerMessage(recentMsgCache.get(targetStk.stanzaId)?.msg?.message)
+                  : null;
+                const embeddedAudio =
+                  targetStk.media?.audioMessage || cachedStkFull?.audioMessage || null;
+                const canSendSound = !chatId.endsWith('@newsletter') && chatId !== 'status@broadcast';
+
+                if ((embeddedAudio || diskCached?.audioBuf) && canSendSound) {
+                  let audioBuf = diskCached?.audioBuf || null;
+                  let audioSeconds = diskCached?.seconds || 5;
+                  if (!audioBuf && embeddedAudio) {
+                    const rawAudioBuf = await safeDownloadMedia(sock, {
+                      key: targetStk.msgObj.key,
+                      message: { audioMessage: embeddedAudio },
+                    });
+                    if (rawAudioBuf?.length) {
+                      const audioRes = await mediaBufferToOggOpus(rawAudioBuf);
+                      if (audioRes?.buffer?.length) {
+                        audioBuf = audioRes.buffer;
+                        audioSeconds = audioRes.seconds;
+                      }
+                    }
+                  }
+
+                  if (audioBuf?.length && audioBuf.length <= 980000) {
+                    const soundSha256 = crypto.createHash('sha256').update(audioBuf).digest('base64');
+                    const updatedWebp = addExifToWebp(stickerBuf, finalPack, finalAuthor, { soundSha256 });
+                    const isAnimated = Boolean(
+                      updatedWebp.includes(Buffer.from('ANIM')) || targetStk.media?.isAnimated
+                    );
+                    const preMsgId = generateMessageIDV2(sock.user?.id);
+                    rememberId(botSentMsgIds, preMsgId);
+                    const sentMsg = await sock.sendMessage(
+                      chatId,
+                      {
+                        sticker: updatedWebp,
+                        sound: audioBuf,
+                        isAnimated,
+                        width: targetStk.media?.width || 512,
+                        height: targetStk.media?.height || 512,
+                        stickerSentTs: Date.now(),
+                        emojis: targetStk.media?.emojis || '✨',
+                      },
+                      { quoted: msg, messageId: preMsgId }
+                    );
+                    const sentId = sentMsg?.key?.id || preMsgId;
+                    rememberId(botSentMsgIds, sentId);
+                    saveSaudioCache(sentId, {
+                      webpBuf: updatedWebp,
+                      audioBuf,
+                      isAnimated,
+                      seconds: audioSeconds,
+                    });
+                    if (sentMsg?.message) {
+                      rememberMapItem(
+                        recentMsgCache,
+                        sentId,
+                        {
+                          msg: sentMsg,
+                          pushName: sock.user?.name || 'SPIVER BOT',
+                          senderId: sock.user?.id ? jidNormalizedUser(sock.user.id) : '',
+                          rawSenderId: sock.user?.id || '',
+                        },
+                        2500
+                      );
+                    }
+                    continue;
+                  }
+                }
+
+                const updatedWebp = addExifToWebp(stickerBuf, finalPack, finalAuthor);
+                await sock.sendMessage(chatId, { sticker: updatedWebp }, { quoted: msg });
+                continue;
+              }
             }
+
             const imgBuf = await getQuotedOrSelfMedia(sock, msg, 'image');
             if (imgBuf) {
               const webp = await imageToWebpSticker(imgBuf, finalPack, finalAuthor);
